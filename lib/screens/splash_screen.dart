@@ -1,8 +1,12 @@
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../services/auth_service.dart';
-import '../utils/app_colors.dart';
 
+/// Animated splash that builds the Rydo icon in three steps:
+///   1. the winding road ("way") draws itself,
+///   2. the navigation pin drops onto the end of the road,
+///   3. the "Rydo Captain" wordmark appears.
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
 
@@ -10,230 +14,279 @@ class SplashScreen extends StatefulWidget {
   State<SplashScreen> createState() => _SplashScreenState();
 }
 
-class _SplashScreenState extends State<SplashScreen>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
-  late final Animation<double> _fadeAnim;
-  late final Animation<double> _scaleAnim;
-  late final Animation<double> _taglineFadeAnim;
+class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderStateMixin {
+  static const _duration = Duration(milliseconds: 3200);
+
+  // Icon background colours (sampled from assets/images/rydo_captain_icon.jpg)
+  static const _bgCenter = Color(0xFFE4AF0B);
+  static const _bgEdge = Color(0xFFBF9411);
+
+  // Where the wordmark sits inside the 1024×1024 icon, as fractions (with margin for the edge fade).
+  static const _markLeft = 0.12, _markTop = 0.335, _markWidth = 0.76, _markHeight = 0.455;
+
+  late final AnimationController _ctrl;
+  late final Animation<double> _road;
+  late final Animation<double> _pinDrop;
+  late final Animation<double> _pinFade;
+  late final Animation<double> _ripple;
+  late final Animation<double> _markFade;
+  late final Animation<double> _markScale;
 
   @override
   void initState() {
     super.initState();
+    _ctrl = AnimationController(duration: _duration, vsync: this);
 
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1400),
-    );
+    Animation<double> interval(double a, double b, Curve curve) =>
+        CurvedAnimation(parent: _ctrl, curve: Interval(a, b, curve: curve));
 
-    _fadeAnim = CurvedAnimation(
-      parent: _controller,
-      curve: const Interval(0.0, 0.6, curve: Curves.easeOut),
-    );
+    _road = interval(0.00, 0.42, Curves.easeInOutCubic); // 1. way
+    _pinDrop = interval(0.40, 0.60, Curves.bounceOut); //    2. pin
+    _pinFade = interval(0.40, 0.46, Curves.easeOut);
+    _ripple = interval(0.52, 0.80, Curves.easeOut);
+    _markFade = interval(0.58, 0.85, Curves.easeOut); //     3. Rydo
+    _markScale = Tween(begin: 0.85, end: 1.0).animate(interval(0.58, 0.92, Curves.easeOutBack));
 
-    _scaleAnim = Tween<double>(begin: 0.72, end: 1.0).animate(
-      CurvedAnimation(
-        parent: _controller,
-        curve: const Interval(0.0, 0.65, curve: Curves.easeOutBack),
-      ),
-    );
-
-    _taglineFadeAnim = CurvedAnimation(
-      parent: _controller,
-      curve: const Interval(0.5, 1.0, curve: Curves.easeIn),
-    );
-
-    _controller.forward();
-
-    _checkAuth();
+    _ctrl.forward();
+    // Start after the first frame: checkAuthStatus() notifies listeners
+    // synchronously, which is not allowed while the first build is running.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _navigate());
   }
 
-  Future<void> _checkAuth() async {
-    // Keep splash visible for at least 2.6 s so the animation is fully enjoyed
-    await Future.delayed(const Duration(milliseconds: 2600));
+  Future<void> _navigate() async {
+    final auth = Provider.of<AuthService>(context, listen: false);
+    // Run the auth check while the animation plays; leave once both are done.
+    await Future.wait([
+      Future.delayed(_duration + const Duration(milliseconds: 400)),
+      auth.checkAuthStatus(),
+    ]);
     if (!mounted) return;
-
-    final authService = Provider.of<AuthService>(context, listen: false);
-    await authService.checkAuthStatus();
-
-    if (!mounted) return;
-    if (authService.isAuthenticated) {
-      Navigator.pushReplacementNamed(context, '/dashboard');
-    } else {
-      Navigator.pushReplacementNamed(context, '/login');
-    }
+    Navigator.pushReplacementNamed(context, auth.isAuthenticated ? '/dashboard' : '/login');
   }
 
   @override
   void dispose() {
-    _controller.dispose();
+    _ctrl.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final size = MediaQuery.of(context).size;
+    final screen = MediaQuery.of(context).size;
+    // Square "icon canvas", sized to fit any window shape.
+    final s = (screen.shortestSide * 0.95).clamp(220.0, 620.0);
 
     return Scaffold(
       body: Container(
         width: double.infinity,
         height: double.infinity,
         decoration: const BoxDecoration(
-          gradient: AppColors.brandGradient,
+          gradient: RadialGradient(colors: [_bgCenter, _bgEdge], radius: 0.95),
         ),
-        child: SafeArea(
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final logoSize = constraints.maxWidth * 0.32;
-              final clampedLogo = logoSize.clamp(96.0, 160.0);
+        child: Center(
+          child: SizedBox(
+            width: s,
+            height: s,
+            child: AnimatedBuilder(
+              animation: _ctrl,
+              builder: (context, _) {
+                final pinTip = _RoadPainter.end * s;
+                final pinSize = s * 0.085;
+                return Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    // 1. Road
+                    Positioned.fill(child: CustomPaint(painter: _RoadPainter(_road.value))),
 
-              return Column(
-                children: [
-                  // ── Top decorative accent ───────────────────────────────
-                  Align(
-                    alignment: Alignment.topRight,
-                    child: Container(
-                      width: size.width * 0.5,
-                      height: size.width * 0.5,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: Colors.white.withOpacity(0.04),
+                    // Ripple under the pin
+                    if (_ripple.value > 0)
+                      Positioned(
+                        left: pinTip.dx - s * 0.07,
+                        top: pinTip.dy - s * 0.02,
+                        width: s * 0.14,
+                        height: s * 0.04,
+                        child: CustomPaint(painter: _RipplePainter(_ripple.value)),
                       ),
-                      transform: Matrix4.translationValues(
-                          size.width * 0.18, -size.width * 0.18, 0),
-                    ),
-                  ),
 
-                  // ── Centre content ──────────────────────────────────────
-                  Expanded(
-                    child: Center(
-                      child: AnimatedBuilder(
-                        animation: _controller,
-                        builder: (context, child) {
-                          return Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              // Logo card
-                              FadeTransition(
-                                opacity: _fadeAnim,
-                                child: ScaleTransition(
-                                  scale: _scaleAnim,
-                                  child: Container(
-                                    width: clampedLogo,
-                                    height: clampedLogo,
-                                    decoration: BoxDecoration(
-                                      color: Colors.white,
-                                      borderRadius: BorderRadius.circular(
-                                          clampedLogo * 0.24),
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: Colors.black.withOpacity(0.22),
-                                          blurRadius: 32,
-                                          offset: const Offset(0, 12),
-                                        ),
-                                        BoxShadow(
-                                          color: AppColors.dark.withOpacity(0.3),
-                                          blurRadius: 16,
-                                          offset: const Offset(0, 4),
-                                        ),
-                                      ],
-                                    ),
-                                    child: Padding(
-                                      padding: const EdgeInsets.all(10),
-                                      child: ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.asset('assets/images/rydo_captain_icon.jpg', fit: BoxFit.cover)),
-                                    ),
-                                  ),
-                                ),
-                              ),
-
-                              SizedBox(height: clampedLogo * 0.28),
-
-                              // App name
-                              FadeTransition(
-                                opacity: _fadeAnim,
-                                child: Text(
-                                  'Rydo Captain',
-                                  style: TextStyle(
-                                    fontSize: (constraints.maxWidth * 0.078)
-                                        .clamp(26.0, 38.0),
-                                    fontWeight: FontWeight.w800,
-                                    color: Colors.white,
-                                    letterSpacing: 0.6,
-                                    height: 1.1,
-                                  ),
-                                ),
-                              ),
-
-                              const SizedBox(height: 10),
-
-                              // Tagline
-                              FadeTransition(
-                                opacity: _taglineFadeAnim,
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 20, vertical: 6),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white.withOpacity(0.12),
-                                    borderRadius: BorderRadius.circular(32),
-                                    border: Border.all(
-                                      color: Colors.white.withOpacity(0.25),
-                                      width: 1,
-                                    ),
-                                  ),
-                                  child: Text(
-                                    'Drive.  Earn.  Grow.',
-                                    style: TextStyle(
-                                      fontSize:
-                                          (constraints.maxWidth * 0.038)
-                                              .clamp(13.0, 18.0),
-                                      fontWeight: FontWeight.w500,
-                                      color: Colors.white.withOpacity(0.92),
-                                      letterSpacing: 1.8,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          );
-                        },
+                    // 2. Pin (drops from above, tip lands on the road end)
+                    Positioned(
+                      left: pinTip.dx - pinSize / 2,
+                      top: pinTip.dy - pinSize * 0.95 - (1 - _pinDrop.value) * s * 0.25,
+                      child: Opacity(
+                        opacity: _pinFade.value,
+                        child: CustomPaint(size: Size(pinSize, pinSize), painter: _PinPainter()),
                       ),
                     ),
-                  ),
 
-                  // ── Bottom loading indicator ────────────────────────────
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 48),
-                    child: Column(
-                      children: [
-                        SizedBox(
-                          width: 32,
-                          height: 32,
-                          child: CircularProgressIndicator(
-                            valueColor: AlwaysStoppedAnimation<Color>(
-                              Colors.white.withOpacity(0.85),
-                            ),
-                            strokeWidth: 2.5,
-                            strokeCap: StrokeCap.round,
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-                        Text(
-                          'Starting your journey…',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Colors.white.withOpacity(0.6),
-                            letterSpacing: 0.4,
-                          ),
-                        ),
-                      ],
+                    // 3. Rydo wordmark (cropped from the icon, edges faded into the background)
+                    Positioned(
+                      left: _markLeft * s,
+                      top: _markTop * s,
+                      width: _markWidth * s,
+                      height: _markHeight * s,
+                      child: Opacity(
+                        opacity: _markFade.value,
+                        child: Transform.scale(scale: _markScale.value, child: _wordmark(s)),
+                      ),
                     ),
-                  ),
-                ],
-              );
-            },
+                  ],
+                );
+              },
+            ),
           ),
         ),
       ),
     );
   }
+
+  /// The wordmark region of rydo_captain_icon.jpg. Only the outer rim is faded
+  /// (horizontally and vertically) so the crop blends into the background
+  /// without cutting into the letters.
+  Widget _wordmark(double s) {
+    Shader fade(Rect rect, Alignment begin, Alignment end) => LinearGradient(
+          begin: begin,
+          end: end,
+          colors: const [Colors.transparent, Colors.white, Colors.white, Colors.transparent],
+          stops: const [0.0, 0.10, 0.90, 1.0],
+        ).createShader(rect);
+    return ShaderMask(
+      blendMode: BlendMode.dstIn,
+      shaderCallback: (r) => fade(r, Alignment.topCenter, Alignment.bottomCenter),
+      child: ShaderMask(
+        blendMode: BlendMode.dstIn,
+        shaderCallback: (r) => fade(r, Alignment.centerLeft, Alignment.centerRight),
+        child: ClipRect(
+        child: OverflowBox(
+          alignment: Alignment.topLeft,
+          minWidth: s,
+          maxWidth: s,
+          minHeight: s,
+          maxHeight: s,
+          child: Transform.translate(
+            offset: Offset(-_markLeft * s, -_markTop * s),
+            child: Image.asset('assets/images/rydo_captain_icon.jpg', width: s, height: s, fit: BoxFit.cover),
+          ),
+        ),
+      ),
+      ),
+    );
+  }
+}
+
+/// Winding road from the bottom-left up to the pin, drawn progressively.
+/// Shape follows the road in the Rydo Captain icon.
+class _RoadPainter extends CustomPainter {
+  _RoadPainter(this.progress);
+  final double progress;
+
+  /// Road end (where the pin lands), as a fraction of the canvas.
+  static const end = Offset(0.684, 0.252);
+
+  static Path _path(Size size) {
+    Offset p(double x, double y) => Offset(x * size.width, y * size.height);
+    final a = p(0.0, 0.82);
+    return Path()
+      ..moveTo(a.dx, a.dy)
+      ..cubicTo(p(0.30, 0.70).dx, p(0.30, 0.70).dy, p(0.80, 0.72).dx, p(0.80, 0.72).dy, p(0.90, 0.55).dx, p(0.90, 0.55).dy)
+      ..cubicTo(p(0.98, 0.42).dx, p(0.98, 0.42).dy, p(0.50, 0.40).dx, p(0.50, 0.40).dy, p(0.48, 0.32).dx, p(0.48, 0.32).dy)
+      ..cubicTo(p(0.47, 0.27).dx, p(0.47, 0.27).dy, p(0.62, 0.27).dx, p(0.62, 0.27).dy, p(end.dx, end.dy).dx, p(end.dx, end.dy).dy);
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (progress <= 0) return;
+    final full = _path(size);
+    final drawn = Path();
+    for (final m in full.computeMetrics()) {
+      drawn.addPath(m.extractPath(0, m.length * progress), Offset.zero);
+    }
+    final w = size.width;
+
+    // Road body (soft darker band), edges, and a bright centre line
+    canvas.drawPath(
+        drawn,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round
+          ..strokeWidth = w * 0.055
+          ..color = const Color(0xFF8A6412).withValues(alpha: 0.28)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2));
+    for (final edge in [w * 0.05, w * 0.03]) {
+      canvas.drawPath(
+          drawn,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeCap = StrokeCap.round
+            ..strokeWidth = edge
+            ..color = const Color(0xFFF6D35A).withValues(alpha: 0.35));
+    }
+    canvas.drawPath(
+        drawn,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round
+          ..strokeWidth = w * 0.006
+          ..shader = ui.Gradient.linear(Offset(0, size.height), Offset(w, 0),
+              [Colors.white.withValues(alpha: 0.15), Colors.white.withValues(alpha: 0.9)]));
+  }
+
+  @override
+  bool shouldRepaint(_RoadPainter old) => old.progress != progress;
+}
+
+/// Dark glossy map pin (like the one in the Rydo icon). Tip is at the bottom centre.
+class _PinPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width, h = size.height;
+    final cx = w / 2, r = w * 0.36, cy = r + h * 0.04;
+    final tip = Offset(cx, h * 0.98);
+    final pin = Path()
+      ..moveTo(tip.dx, tip.dy)
+      ..cubicTo(cx - r * 0.35, h * 0.80, cx - r, cy + r * 0.75, cx - r, cy)
+      ..arcToPoint(Offset(cx + r, cy), radius: Radius.circular(r))
+      ..cubicTo(cx + r, cy + r * 0.75, cx + r * 0.35, h * 0.80, tip.dx, tip.dy)
+      ..close();
+    canvas.drawShadow(pin, Colors.black, 3, false);
+    canvas.drawPath(
+        pin,
+        Paint()
+          ..shader = ui.Gradient.linear(Offset(cx - r, 0), Offset(cx + r, h),
+              [const Color(0xFF5A5A5A), const Color(0xFF1A1A1A), const Color(0xFF0D0D0D)], [0.0, 0.5, 1.0]));
+    // Hole in the pin head
+    canvas.drawCircle(Offset(cx, cy), r * 0.42, Paint()..color = const Color(0xFFE4AF0B));
+    canvas.drawCircle(Offset(cx, cy), r * 0.42,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = r * 0.12
+          ..color = const Color(0xFF6B6B6B));
+  }
+
+  @override
+  bool shouldRepaint(_PinPainter old) => false;
+}
+
+/// Glowing rings spreading out under the pin after it lands.
+class _RipplePainter extends CustomPainter {
+  _RipplePainter(this.t);
+  final double t;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = size.center(Offset.zero);
+    for (var i = 0; i < 3; i++) {
+      final k = (t - i * 0.2).clamp(0.0, 1.0);
+      if (k <= 0) continue;
+      final rect = Rect.fromCenter(center: c, width: size.width * k, height: size.height * k);
+      canvas.drawOval(
+          rect,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.5
+            ..color = Colors.white.withValues(alpha: (1 - k) * 0.8));
+    }
+  }
+
+  @override
+  bool shouldRepaint(_RipplePainter old) => old.t != t;
 }

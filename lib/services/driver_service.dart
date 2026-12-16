@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import '../config/api_config.dart';
@@ -67,18 +68,45 @@ class DriverService extends ChangeNotifier {
     }
   }
 
-  /// Fetch this driver's rides (accepted/pending etc.).
+  /// Fetch open requests (any driver can accept) plus this driver's own rides.
   Future<void> fetchRideRequests() async {
     _isLoading = true;
     notifyListeners();
     try {
+      final headers = await _authHeaders();
+      final merged = <dynamic>[];
+      final seen = <String>{};
+
+      void addAll(dynamic rides) {
+        if (rides is! List) return;
+        for (final r in rides) {
+          final id = r['rideId']?.toString();
+          if (id != null && seen.add(id)) merged.add(r);
+        }
+      }
+
+      // Open requests: failure here must not hide the driver's own rides.
+      try {
+        final open = await http.get(
+          Uri.parse('${ApiConfig.baseUrl}/rides/available'),
+          headers: headers,
+        );
+        final openData = jsonDecode(open.body);
+        if (open.statusCode == 200 && openData['success'] == true) {
+          addAll(openData['rides']);
+        }
+      } catch (e) {
+        debugPrint('fetch available rides error: $e');
+      }
+
       final response = await http.get(
         Uri.parse('${ApiConfig.baseUrl}/rides/my-rides'),
-        headers: await _authHeaders(),
+        headers: headers,
       );
       final data = jsonDecode(response.body);
       if (response.statusCode == 200 && data['success'] == true) {
-        _rideRequests = data['rides'] ?? [];
+        addAll(data['rides']);
+        _rideRequests = merged;
       }
     } catch (e) {
       debugPrint('fetchRideRequests error: $e');
@@ -107,22 +135,30 @@ class DriverService extends ChangeNotifier {
     }
   }
 
+  /// Last error message from [updateRideStatus] (e.g. wrong OTP).
+  String? lastStatusError;
+
   /// Update ride status (started, completed, etc.).
-  Future<bool> updateRideStatus(String rideId, String status) async {
+  /// Starting a ride requires the customer's 4-digit [otp].
+  Future<bool> updateRideStatus(String rideId, String status, {String? otp}) async {
+    lastStatusError = null;
     try {
       final response = await http.put(
         Uri.parse('${ApiConfig.baseUrl}/rides/$rideId/status'),
         headers: await _authHeaders(),
-        body: jsonEncode({'status': status}),
+        body: jsonEncode({'status': status, if (otp != null) 'otp': otp}),
       );
       final data = jsonDecode(response.body);
       if (response.statusCode == 200 && data['success'] == true) {
         await fetchRideRequests();
+        if (status == 'completed') await fetchDashboard();
         return true;
       }
+      lastStatusError = data['message']?.toString() ?? 'Failed to update ride';
       return false;
     } catch (e) {
       debugPrint('updateRideStatus error: $e');
+      lastStatusError = 'Network error';
       return false;
     }
   }
@@ -171,7 +207,52 @@ class DriverService extends ChangeNotifier {
     }
   }
 
+  String? lastProfileError;
+
+  /// Upload (or replace) the image for a document: license, aadhaar, rc, insurance.
+  Future<bool> uploadDocument(String docKey, List<int> bytes, String filename) async {
+    lastProfileError = null;
+    try {
+      final token = await StorageHelper.getToken();
+      final request = http.MultipartRequest(
+        'POST',
+        Uri.parse('${ApiConfig.baseUrl}/drivers/documents/$docKey'),
+      );
+      if (token != null) request.headers['Authorization'] = 'Bearer $token';
+      request.files.add(http.MultipartFile.fromBytes('file', bytes, filename: filename));
+      final response = await http.Response.fromStream(await request.send());
+      final data = jsonDecode(response.body);
+      if (response.statusCode == 200 && data['success'] == true) {
+        _driverProfile = data['driver'];
+        notifyListeners();
+        return true;
+      }
+      lastProfileError = data['message']?.toString() ?? 'Upload failed';
+      return false;
+    } catch (e) {
+      debugPrint('uploadDocument error: $e');
+      lastProfileError = 'Network error';
+      return false;
+    }
+  }
+
+  /// Download the captain's own uploaded document image (null if none).
+  Future<Uint8List?> fetchDocumentImage(String docKey) async {
+    try {
+      final token = await StorageHelper.getToken();
+      final response = await http.get(
+        Uri.parse('${ApiConfig.baseUrl}/drivers/documents/$docKey'),
+        headers: {if (token != null) 'Authorization': 'Bearer $token'},
+      );
+      return response.statusCode == 200 ? response.bodyBytes : null;
+    } catch (e) {
+      debugPrint('fetchDocumentImage error: $e');
+      return null;
+    }
+  }
+
   Future<bool> updateProfile(Map<String, dynamic> updates) async {
+    lastProfileError = null;
     try {
       final response = await http.put(
         Uri.parse('${ApiConfig.baseUrl}/drivers/profile'),
@@ -184,9 +265,11 @@ class DriverService extends ChangeNotifier {
         notifyListeners();
         return true;
       }
+      lastProfileError = data['message']?.toString() ?? 'Update failed';
       return false;
     } catch (e) {
       debugPrint('updateProfile error: $e');
+      lastProfileError = 'Network error';
       return false;
     }
   }

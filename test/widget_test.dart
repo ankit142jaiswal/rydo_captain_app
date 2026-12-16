@@ -1,4 +1,4 @@
-// Basic Flutter widget smoke test for the RYDO captain app.
+// Basic Flutter widget smoke test for the Rydo captain app.
 
 import 'package:flutter_test/flutter_test.dart';
 
@@ -9,6 +9,6 @@ void main() {
     await tester.pumpWidget(const RydoCaptainApp());
 
     // The splash screen shows the app name.
-    expect(find.text('RYDO Captain'), findsOneWidget);
+    expect(find.text('Rydo Captain'), findsOneWidget);
   });
 }

@@ -68,25 +68,10 @@ class _SignupScreenState extends State<SignupScreen> {
             child: Column(
               children: [
                 const SizedBox(height: 8),
-                // Logo / icon
-                Container(
-                  width: 80,
-                  height: 80,
-                  decoration: BoxDecoration(
-                    gradient: AppColors.primaryGradient,
-                    borderRadius: BorderRadius.circular(20),
-                    boxShadow: [
-                      BoxShadow(
-                        color: AppColors.primary.withOpacity(0.3),
-                        blurRadius: 12,
-                        offset: const Offset(0, 6),
-                      ),
-                    ],
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(10),
-                    child: ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.asset('assets/images/rydo_captain_icon.jpg', fit: BoxFit.cover)),
-                  ),
+                // App icon only
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(22),
+                  child: Image.asset('assets/images/rydo_captain_icon.jpg', width: 100, height: 100, fit: BoxFit.cover),
                 ),
                 const SizedBox(height: 16),
                 const Text(

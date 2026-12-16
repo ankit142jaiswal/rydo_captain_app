@@ -62,7 +62,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 _toggle('Promotions & Offers', 'promotions', Icons.local_offer),
                 _toggle('System Updates', 'systemUpdates', Icons.info),
                 _toggle('Security Alerts', 'security', Icons.security),
-                _toggle('Earnings Updates', 'earnings', Icons.attach_money),
+                _toggle('Earnings Updates', 'earnings', Icons.currency_rupee_rounded),
                 const SizedBox(height: 20),
                 SizedBox(
                   height: 52,

@@ -111,26 +111,15 @@ class _LoginScreenState extends State<LoginScreen>
                             child: Column(
                               children: [
                                 // Logo
-                                Container(
-                                  width:
-                                      (screenW * 0.26).clamp(80.0, 112.0),
-                                  height:
-                                      (screenW * 0.26).clamp(80.0, 112.0),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white,
-                                    borderRadius: BorderRadius.circular(
-                                        (screenW * 0.07).clamp(20.0, 28.0)),
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: Colors.black.withOpacity(0.18),
-                                        blurRadius: 20,
-                                        offset: const Offset(0, 8),
-                                      ),
-                                    ],
-                                  ),
-                                  child: Padding(
-                                    padding: const EdgeInsets.all(10),
-                                    child: ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.asset('assets/images/rydo_captain_icon.jpg', fit: BoxFit.cover)),
+                                // App icon only
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(
+                                      (screenW * 0.07).clamp(20.0, 28.0)),
+                                  child: Image.asset(
+                                    'assets/images/rydo_captain_icon.jpg',
+                                    width: (screenW * 0.26).clamp(80.0, 112.0),
+                                    height: (screenW * 0.26).clamp(80.0, 112.0),
+                                    fit: BoxFit.cover,
                                   ),
                                 ),
 
@@ -363,41 +352,6 @@ class _LoginScreenState extends State<LoginScreen>
                                             ),
                                           );
                                         },
-                                      ),
-
-                                      const SizedBox(height: 16),
-
-                                      // Demo credentials hint
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 12, vertical: 10),
-                                        decoration: BoxDecoration(
-                                          color: const Color(0xFFF1F5F9),
-                                          borderRadius:
-                                              BorderRadius.circular(10),
-                                        ),
-                                        child: Row(
-                                          children: [
-                                            Icon(
-                                              Icons.info_outline_rounded,
-                                              size: 15,
-                                              color: const Color(0xFF607D8B),
-                                            ),
-                                            const SizedBox(width: 8),
-                                            Expanded(
-                                              child: Text(
-                                                'Demo: raj.driver@gmail.com / driver123',
-                                                style: TextStyle(
-                                                  fontSize:
-                                                      (screenW * 0.028)
-                                                          .clamp(10.0, 12.5),
-                                                  color: const Color(
-                                                      0xFF607D8B),
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
                                       ),
 
                                       const SizedBox(height: 16),

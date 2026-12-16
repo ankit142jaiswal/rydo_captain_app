@@ -1,6 +1,4 @@
-import 'package:flutter/foundation.dart' show kIsWeb;
-
-/// Central API configuration for the RYDO captain (driver) app.
+/// Central API configuration for the Rydo captain (driver) app.
 ///
 /// Both web and native (Android / iOS) now point to the same
 /// production backend at https://rydo-web.onrender.com.

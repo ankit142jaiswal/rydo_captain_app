@@ -150,7 +150,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
   @override
   void dispose() {
     _rideSub?.cancel();
+    _locationTimer?.cancel();
     super.dispose();
+  }
+
+  // Sends the captain's GPS position every 10s while online so customers
+  // can track the captain live on their ride screen.
+  Timer? _locationTimer;
+
+  void _startLocationUpdates() {
+    _locationTimer?.cancel();
+    _locationTimer = Timer.periodic(const Duration(seconds: 10), (_) async {
+      if (!mounted) return;
+      final driverService = Provider.of<DriverService>(context, listen: false);
+      if (!driverService.isOnline) return;
+      final locationService = Provider.of<LocationService>(context, listen: false);
+      await locationService.getCurrentLocation();
+      await locationService.updateLocationOnServer();
+    });
   }
 
   void _initializeDriver() async {
@@ -160,6 +177,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         Provider.of<DriverService>(context, listen: false);
     await driverService.fetchDashboard();
     await locationService.getCurrentLocation();
+    await locationService.updateLocationOnServer();
+    _startLocationUpdates();
   }
 
   void _onNavTap(int index) {
@@ -190,24 +209,32 @@ class _ModernBottomNav extends StatelessWidget {
   const _ModernBottomNav(
       {required this.currentIndex, required this.onTap});
 
-  static const _items = [
-    BottomNavigationBarItem(
-        icon: Icon(Icons.dashboard_outlined),
-        activeIcon: Icon(Icons.dashboard_rounded),
-        label: 'Dashboard'),
-    BottomNavigationBarItem(
-        icon: Icon(Icons.directions_car_outlined),
-        activeIcon: Icon(Icons.directions_car_rounded),
-        label: 'Rides'),
-    BottomNavigationBarItem(
-        icon: Icon(Icons.account_balance_wallet_outlined),
-        activeIcon: Icon(Icons.account_balance_wallet_rounded),
-        label: 'Earnings'),
-    BottomNavigationBarItem(
-        icon: Icon(Icons.person_outline_rounded),
-        activeIcon: Icon(Icons.person_rounded),
-        label: 'Profile'),
-  ];
+  Widget _tab(int index, IconData icon, IconData activeIcon, String label,
+      {VoidCallback? onPressed}) {
+    final selected = onPressed == null && currentIndex == index;
+    final color = selected ? AppColors.dark : const Color(0xFF90A4AE);
+    return Expanded(
+      child: InkWell(
+        onTap: onPressed ?? () => onTap(index),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(selected ? activeIcon : icon, color: color, size: 24),
+              const SizedBox(height: 4),
+              Text(label,
+                  style: TextStyle(
+                      fontSize: 11,
+                      color: color,
+                      fontWeight:
+                          selected ? FontWeight.w600 : FontWeight.w400)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -221,21 +248,17 @@ class _ModernBottomNav extends StatelessWidget {
       ),
       child: SafeArea(
         top: false,
-        child: BottomNavigationBar(
-          currentIndex: currentIndex,
-          onTap: onTap,
-          items: _items,
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          selectedItemColor: AppColors.dark,
-          unselectedItemColor: const Color(0xFF90A4AE),
-          selectedLabelStyle: const TextStyle(
-              fontSize: 11, fontWeight: FontWeight.w600),
-          unselectedLabelStyle:
-              const TextStyle(fontSize: 11, fontWeight: FontWeight.w400),
-          type: BottomNavigationBarType.fixed,
-          showSelectedLabels: true,
-          showUnselectedLabels: true,
+        child: Row(
+          children: [
+            _tab(0, Icons.dashboard_outlined, Icons.dashboard_rounded,
+                'Dashboard'),
+            _tab(1, Icons.directions_car_outlined,
+                Icons.directions_car_rounded, 'Rides'),
+            _tab(2, Icons.account_balance_wallet_outlined,
+                Icons.account_balance_wallet_rounded, 'Earnings'),
+            _tab(3, Icons.person_outline_rounded, Icons.person_rounded,
+                'Profile'),
+          ],
         ),
       ),
     );
@@ -277,10 +300,6 @@ class _HomeTabState extends State<_HomeTab> {
               children: [
                 // ── Welcome card ────────────────────────────────────────
                 _WelcomeCard(driverService: driverService),
-                const SizedBox(height: 16),
-
-                // ── Online / Offline toggle card ────────────────────────
-                _OnlineToggleCard(driverService: driverService),
                 const SizedBox(height: 16),
 
                 // ── Today's stats ───────────────────────────────────────
@@ -339,7 +358,52 @@ class _HomeTabState extends State<_HomeTab> {
           ),
         ),
       ),
-      title: null,
+      title: Consumer<DriverService>(
+        builder: (context, ds, _) {
+          final isOnline = ds.isOnline;
+          return Container(
+            padding: const EdgeInsets.only(left: 14, right: 4),
+            decoration: BoxDecoration(
+              color: Colors.white.withOpacity(0.12),
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: Colors.white.withOpacity(0.3)),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: isOnline ? AppColors.online : AppColors.offline,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  isOnline ? 'Online' : 'Offline',
+                  style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white),
+                ),
+                const SizedBox(width: 4),
+                Switch(
+                  value: isOnline,
+                  onChanged:
+                      ds.isLoading ? null : (_) => ds.toggleOnlineStatus(),
+                  activeColor: AppColors.online,
+                  activeTrackColor: AppColors.online.withOpacity(0.4),
+                  inactiveThumbColor: const Color(0xFFCFD8DC),
+                  inactiveTrackColor: Colors.white24,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+      centerTitle: true,
       actions: [
         IconButton(
           icon: const Icon(Icons.notifications_outlined),
@@ -815,104 +879,6 @@ class _WelcomeCard extends StatelessWidget {
   }
 }
 
-// Online / Offline toggle — big, prominent card
-class _OnlineToggleCard extends StatelessWidget {
-  final DriverService driverService;
-
-  const _OnlineToggleCard({required this.driverService});
-
-  @override
-  Widget build(BuildContext context) {
-    final isOnline = driverService.isOnline;
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: isOnline
-              ? AppColors.primaryLight.withOpacity(0.5)
-              : const Color(0xFFCFD8DC),
-          width: 1.5,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.05),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Row(
-        children: [
-          // Status icon
-          Container(
-            width: 48,
-            height: 48,
-            decoration: BoxDecoration(
-              color: isOnline
-                  ? AppColors.dark.withOpacity(0.1)
-                  : const Color(0xFFF1F5F9),
-              shape: BoxShape.circle,
-            ),
-            child: Icon(
-              isOnline
-                  ? Icons.wifi_rounded
-                  : Icons.wifi_off_rounded,
-              color: isOnline ? AppColors.dark : const Color(0xFF90A4AE),
-              size: 24,
-            ),
-          ),
-          const SizedBox(width: 14),
-
-          // Text
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  isOnline ? 'You are Online' : 'You are Offline',
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                    color: isOnline
-                        ? AppColors.dark
-                        : const Color(0xFF37474F),
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  isOnline
-                      ? 'Accepting ride requests'
-                      : 'Tap to start accepting rides',
-                  style: const TextStyle(
-                      fontSize: 12, color: Color(0xFF607D8B)),
-                ),
-              ],
-            ),
-          ),
-
-          // Toggle switch
-          Transform.scale(
-            scale: 1.2,
-            child: Switch(
-              value: isOnline,
-              onChanged: driverService.isLoading
-                  ? null
-                  : (_) => driverService.toggleOnlineStatus(),
-              activeColor: AppColors.dark,
-              activeTrackColor: AppColors.primaryLight.withOpacity(0.4),
-              inactiveThumbColor: const Color(0xFF90A4AE),
-              inactiveTrackColor: const Color(0xFFCFD8DC),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 // Today's stats row
 class _TodaysStatsSection extends StatelessWidget {
   final DriverService driverService;
@@ -937,8 +903,9 @@ class _TodaysStatsSection extends StatelessWidget {
             child: _MiniStatCard(
               label: "Earnings",
               value: '₹${today['earnings'] ?? 0}',
-              icon: Icons.attach_money_rounded,
+              icon: Icons.currency_rupee_rounded,
               color: AppColors.dark,
+              onTap: () => Navigator.pushNamed(context, '/earnings'),
             ),
           ),
           const SizedBox(width: 10),
@@ -948,6 +915,7 @@ class _TodaysStatsSection extends StatelessWidget {
               value: '${today['rides'] ?? 0}',
               icon: Icons.directions_car_rounded,
               color: const Color(0xFF1565C0),
+              onTap: () => Navigator.pushNamed(context, '/ride-history'),
             ),
           ),
           const SizedBox(width: 10),
@@ -957,6 +925,7 @@ class _TodaysStatsSection extends StatelessWidget {
               value: '$rating',
               icon: Icons.star_rounded,
               color: const Color(0xFFFB8C00),
+              onTap: () => Navigator.pushNamed(context, '/profile'),
             ),
           ),
         ]),
@@ -1112,17 +1081,24 @@ class _MiniStatCard extends StatelessWidget {
   final String value;
   final IconData icon;
   final Color color;
+  final VoidCallback? onTap;
 
   const _MiniStatCard({
     required this.label,
     required this.value,
     required this.icon,
     required this.color,
+    this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: Ink(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: Colors.white,
@@ -1160,6 +1136,8 @@ class _MiniStatCard extends StatelessWidget {
                   color: Color(0xFF607D8B),
                   fontWeight: FontWeight.w500)),
         ],
+      ),
+        ),
       ),
     );
   }

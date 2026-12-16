@@ -1,4 +1,6 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import '../services/auth_service.dart';
 import '../services/driver_service.dart';
@@ -236,13 +238,22 @@ class _ProfileScreenState extends State<ProfileScreen>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('Vehicle Information',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('Vehicle Information',
+                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                  OutlinedButton.icon(
+                    onPressed: _editVehicle,
+                    icon: const Icon(Icons.edit, size: 16),
+                    label: const Text('Edit'),
+                  ),
+                ],
+              ),
               const SizedBox(height: 12),
               _field('Vehicle Type', details['vehicleType']?.toString() ?? 'N/A', Icons.category),
               _field('Vehicle Number', details['vehicleNumber']?.toString() ?? 'N/A', Icons.confirmation_number),
               _field('Model', details['vehicleModel']?.toString() ?? 'N/A', Icons.directions_car),
-              _field('License Number', details['licenseNumber']?.toString() ?? 'N/A', Icons.badge),
             ],
           ),
         ),
@@ -254,12 +265,30 @@ class _ProfileScreenState extends State<ProfileScreen>
   Widget _documentsTab() {
     final details = (_driver ?? {})['driverDetails'] ?? {};
     final docs = details['documents'] ?? {};
+    final status = details['docStatus'] ?? {};
+    final notes = details['docNotes'] ?? {};
+    final files = details['docFiles'] ?? {};
+    final last4 = details['aadhaarLast4']?.toString() ?? '';
     final docList = [
-      {'type': 'Driving License', 'key': 'license', 'icon': Icons.badge},
-      {'type': 'Vehicle Registration (RC)', 'key': 'rc', 'icon': Icons.description},
-      {'type': 'Insurance Certificate', 'key': 'insurance', 'icon': Icons.shield},
-      {'type': 'Driver Photo', 'key': 'photo', 'icon': Icons.photo},
+      {'type': 'Driving License', 'key': 'license', 'icon': Icons.badge, 'value': details['licenseNumber']},
+      {'type': 'Aadhaar Card', 'key': 'aadhaar', 'icon': Icons.fingerprint, 'value': last4.isEmpty ? '' : 'XXXX XXXX $last4'},
+      {'type': 'Vehicle Registration (RC)', 'key': 'rc', 'icon': Icons.description, 'value': docs['rc']},
+      {'type': 'Insurance (optional)', 'key': 'insurance', 'icon': Icons.shield, 'value': docs['insurance']},
     ];
+    Color statusColor(String s) => s == 'verified'
+        ? AppColors.success
+        : s == 'rejected'
+            ? Colors.red
+            : s == 'pending'
+                ? Colors.orange
+                : Colors.grey;
+    String statusLabel(String s) => s == 'verified'
+        ? 'Verified'
+        : s == 'rejected'
+            ? 'Rejected'
+            : s == 'pending'
+                ? 'Pending review'
+                : 'Not added';
     return SingleChildScrollView(
       padding: const EdgeInsets.all(16),
       child: Card(
@@ -272,18 +301,59 @@ class _ProfileScreenState extends State<ProfileScreen>
                   style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
               const SizedBox(height: 8),
               ...docList.map((doc) {
-                final uploaded = docs[doc['key']] != null && docs[doc['key']].toString().isNotEmpty;
-                return ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(doc['icon'] as IconData, color: AppColors.dark),
-                  title: Text(doc['type'] as String),
-                  trailing: Chip(
-                    label: Text(uploaded ? 'Verified' : 'Pending',
-                        style: const TextStyle(color: Colors.white, fontSize: 11)),
-                    backgroundColor: uploaded ? AppColors.dark : Colors.orange,
-                    padding: EdgeInsets.zero,
-                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
+                final key = doc['key'] as String;
+                final value = doc['value']?.toString() ?? '';
+                final s = value.isEmpty ? 'none' : (status[key]?.toString() ?? 'pending');
+                final note = notes[key]?.toString() ?? '';
+                final hasFile = files[key] == true;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(doc['icon'] as IconData, color: AppColors.dark),
+                      title: Text(doc['type'] as String),
+                      subtitle: Text(
+                        value.isEmpty
+                            ? 'Number not added'
+                            : (s == 'rejected' && note.isNotEmpty ? '$value\nReason: $note' : value),
+                      ),
+                      isThreeLine: s == 'rejected' && note.isNotEmpty,
+                      trailing: Chip(
+                        label: Text(statusLabel(s),
+                            style: const TextStyle(color: Colors.white, fontSize: 11)),
+                        backgroundColor: statusColor(s),
+                        padding: EdgeInsets.zero,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(left: 40, bottom: 8),
+                      child: Wrap(
+                        spacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          OutlinedButton.icon(
+                            onPressed: () => _editDocument(
+                              key,
+                              doc['type'] as String,
+                              currentNumber: value,
+                              hasFile: hasFile,
+                            ),
+                            icon: Icon(hasFile || value.isNotEmpty ? Icons.edit : Icons.upload_file,
+                                size: 16),
+                            label: Text(hasFile || value.isNotEmpty ? 'Update' : 'Add details'),
+                          ),
+                          if (hasFile)
+                            TextButton.icon(
+                              onPressed: () => _viewDocument(key, doc['type'] as String),
+                              icon: const Icon(Icons.visibility, size: 16),
+                              label: const Text('View'),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
                 );
               }),
               if (_driver?['isVerified'] != true)
@@ -297,7 +367,8 @@ class _ProfileScreenState extends State<ProfileScreen>
                   child: const Row(children: [
                     Icon(Icons.info_outline, color: Colors.blue, size: 20),
                     SizedBox(width: 8),
-                    Expanded(child: Text('Some documents are under review.',
+                    Expanded(child: Text(
+                        'Your account is verified once your license, Aadhaar and RC are approved.',
                         style: TextStyle(color: Colors.blue, fontSize: 13))),
                   ]),
                 ),
@@ -433,31 +504,320 @@ class _ProfileScreenState extends State<ProfileScreen>
   Future<void> _editPersonal() async {
     final d = _driver ?? {};
     final nameC = TextEditingController(text: d['name']?.toString() ?? '');
+    final emailC = TextEditingController(text: d['email']?.toString() ?? '');
     final phoneC = TextEditingController(text: d['phone']?.toString() ?? '');
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Edit Personal Information'),
-        content: Column(mainAxisSize: MainAxisSize.min, children: [
-          TextField(controller: nameC, decoration: const InputDecoration(labelText: 'Name')),
-          const SizedBox(height: 12),
-          TextField(controller: phoneC, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Phone')),
-        ]),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextField(controller: nameC, decoration: const InputDecoration(labelText: 'Name')),
+            const SizedBox(height: 12),
+            TextField(controller: emailC, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'Email')),
+            const SizedBox(height: 12),
+            TextField(controller: phoneC, keyboardType: TextInputType.phone, maxLength: 10, decoration: const InputDecoration(labelText: 'Phone', counterText: '')),
+          ]),
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
           ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
         ],
       ),
     );
+    final updates = {
+      'name': nameC.text.trim(),
+      'email': emailC.text.trim(),
+      'phone': phoneC.text.trim(),
+    };
+    nameC.dispose();
+    emailC.dispose();
+    phoneC.dispose();
     if (ok != true) return;
+    await _saveProfile(updates);
+  }
+
+  Future<void> _editVehicle() async {
+    final details = (_driver ?? {})['driverDetails'] ?? {};
+    const types = ['bike', 'auto', 'car', 'mini-truck', 'truck'];
+    String? type = types.contains(details['vehicleType']) ? details['vehicleType'] : null;
+    final numberC = TextEditingController(text: details['vehicleNumber']?.toString() ?? '');
+    final modelC = TextEditingController(text: details['vehicleModel']?.toString() ?? '');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialog) => AlertDialog(
+          title: const Text('Edit Vehicle Information'),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              DropdownButtonFormField<String>(
+                value: type,
+                decoration: const InputDecoration(labelText: 'Vehicle Type'),
+                items: types
+                    .map((t) => DropdownMenuItem(value: t, child: Text(t)))
+                    .toList(),
+                onChanged: (v) => setDialog(() => type = v),
+              ),
+              const SizedBox(height: 12),
+              TextField(controller: numberC, textCapitalization: TextCapitalization.characters, decoration: const InputDecoration(labelText: 'Vehicle Number')),
+              const SizedBox(height: 12),
+              TextField(controller: modelC, decoration: const InputDecoration(labelText: 'Model')),
+            ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+          ],
+        ),
+      ),
+    );
+    final updates = {
+      'driverDetails': {
+        if (type != null) 'vehicleType': type,
+        'vehicleNumber': numberC.text.trim(),
+        'vehicleModel': modelC.text.trim(),
+      },
+    };
+    numberC.dispose();
+    modelC.dispose();
+    if (ok != true) return;
+    await _saveProfile(updates);
+  }
+
+  /// Add or update one document: the number and the image in a single form.
+  Future<void> _editDocument(String docKey, String title,
+      {required String currentNumber, required bool hasFile}) async {
     final service = Provider.of<DriverService>(context, listen: false);
-    final success = await service.updateProfile({'name': nameC.text.trim(), 'phone': phoneC.text.trim()});
+    final isAadhaar = docKey == 'aadhaar';
+    const hints = {
+      'license': 'DL0420110149646',
+      'aadhaar': '1234 5678 9012',
+      'rc': 'Same as vehicle number, e.g. KA01AB1234',
+      'insurance': 'Policy number',
+    };
+    const labels = {
+      'license': 'Driving License Number',
+      'aadhaar': 'Aadhaar Number',
+      'rc': 'RC (Registration) Number',
+      'insurance': 'Insurance Policy Number',
+    };
+    // Aadhaar is stored masked, so the field starts empty: leave it blank to keep it.
+    final numberC = TextEditingController(text: isAadhaar ? '' : currentNumber);
+    Uint8List? imageBytes;
+    String imageName = '$docKey.jpg';
+    String? error;
+    bool submitting = false;
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialog) {
+          Future<void> chooseImage() async {
+            final source = await showModalBottomSheet<ImageSource>(
+              context: ctx,
+              builder: (sheet) => SafeArea(
+                child: Wrap(children: [
+                  ListTile(
+                    leading: const Icon(Icons.photo_camera),
+                    title: const Text('Take a photo'),
+                    onTap: () => Navigator.pop(sheet, ImageSource.camera),
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.photo_library),
+                    title: const Text('Choose from gallery'),
+                    onTap: () => Navigator.pop(sheet, ImageSource.gallery),
+                  ),
+                ]),
+              ),
+            );
+            if (source == null) return;
+            try {
+              final picked = await ImagePicker()
+                  .pickImage(source: source, maxWidth: 1600, imageQuality: 80);
+              if (picked == null) return;
+              final bytes = await picked.readAsBytes();
+              if (bytes.length > 3 * 1024 * 1024) {
+                setDialog(() => error = 'Image is too large (max 3 MB)');
+                return;
+              }
+              setDialog(() {
+                imageBytes = bytes;
+                imageName = picked.name.isEmpty ? '$docKey.jpg' : picked.name;
+                error = null;
+              });
+            } catch (_) {
+              setDialog(() => error = 'Could not read the image');
+            }
+          }
+
+          Future<void> save() async {
+            final number = numberC.text.trim();
+            if (number.isEmpty && currentNumber.isEmpty) {
+              setDialog(() => error = 'Enter the ${labels[docKey]}');
+              return;
+            }
+            if (imageBytes == null && !hasFile) {
+              setDialog(() => error = 'Add a photo of the document');
+              return;
+            }
+            setDialog(() {
+              submitting = true;
+              error = null;
+            });
+
+            // 1) number (skipped when unchanged)
+            if (number.isNotEmpty && (isAadhaar || number != currentNumber)) {
+              final payload = switch (docKey) {
+                'license' => {'driverDetails': {'licenseNumber': number}},
+                _ => {'driverDetails': {'documents': {docKey: number}}},
+              };
+              final ok = await service.updateProfile(payload);
+              if (!ok) {
+                if (ctx.mounted) {
+                  setDialog(() {
+                    submitting = false;
+                    error = service.lastProfileError ?? 'Could not save the number';
+                  });
+                }
+                return;
+              }
+            }
+
+            // 2) image (only when a new one was chosen)
+            if (imageBytes != null) {
+              final ok = await service.uploadDocument(docKey, imageBytes!, imageName);
+              if (!ok) {
+                if (ctx.mounted) {
+                  setDialog(() {
+                    submitting = false;
+                    error = service.lastProfileError ?? 'Could not upload the image';
+                  });
+                }
+                return;
+              }
+            }
+            if (ctx.mounted) Navigator.pop(ctx);
+          }
+
+          return AlertDialog(
+            title: Text(title),
+            content: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                TextField(
+                  controller: numberC,
+                  enabled: !submitting,
+                  keyboardType: isAadhaar ? TextInputType.number : TextInputType.text,
+                  textCapitalization: TextCapitalization.characters,
+                  maxLength: isAadhaar ? 14 : 30,
+                  decoration: InputDecoration(
+                    labelText: labels[docKey],
+                    counterText: '',
+                    hintText: isAadhaar && currentNumber.isNotEmpty
+                        ? '$currentNumber (leave blank to keep)'
+                        : hints[docKey],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Container(
+                  width: double.infinity,
+                  height: 150,
+                  decoration: BoxDecoration(
+                    border: Border.all(color: Colors.grey.shade300),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: imageBytes != null
+                      ? ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: Image.memory(imageBytes!, fit: BoxFit.cover),
+                        )
+                      : Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(hasFile ? Icons.check_circle : Icons.image_outlined,
+                                  size: 36, color: hasFile ? AppColors.success : Colors.grey),
+                              const SizedBox(height: 6),
+                              Text(hasFile ? 'Image already uploaded' : 'No image yet',
+                                  style: const TextStyle(color: Colors.grey)),
+                            ],
+                          ),
+                        ),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: submitting ? null : chooseImage,
+                  icon: const Icon(Icons.photo_camera, size: 16),
+                  label: Text(imageBytes != null || hasFile ? 'Change photo' : 'Add photo'),
+                ),
+                if (error != null) ...[
+                  const SizedBox(height: 8),
+                  Text(error!, style: const TextStyle(color: Colors.red, fontSize: 13)),
+                ],
+                const SizedBox(height: 8),
+                Text(
+                  isAadhaar
+                      ? 'Only the last 4 digits of your Aadhaar are stored. The document goes to "Pending" until reviewed.'
+                      : 'The document goes to "Pending" until it is reviewed.',
+                  style: const TextStyle(fontSize: 12, color: Colors.grey),
+                ),
+              ]),
+            ),
+            actions: [
+              TextButton(
+                onPressed: submitting ? null : () => Navigator.pop(ctx),
+                child: const Text('Cancel'),
+              ),
+              ElevatedButton(
+                onPressed: submitting ? null : save,
+                child: Text(submitting ? 'Saving...' : 'Save'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    numberC.dispose();
+    if (!mounted) return;
+    setState(() => _driver = service.driverProfile ?? _driver);
+  }
+
+
+  Future<void> _viewDocument(String docKey, String title) async {
+    final service = Provider.of<DriverService>(context, listen: false);
+    final bytes = await service.fetchDocumentImage(docKey);
+    if (!mounted) return;
+    if (bytes == null) {
+      _snack('Could not load the document');
+      return;
+    }
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => Dialog(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
+            ),
+            Flexible(child: InteractiveViewer(child: Image.memory(bytes))),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _saveProfile(Map<String, dynamic> updates) async {
+    final service = Provider.of<DriverService>(context, listen: false);
+    final success = await service.updateProfile(updates);
     if (!mounted) return;
     if (success) {
       setState(() => _driver = service.driverProfile);
       _snack('Profile updated');
     } else {
-      _snack('Update failed');
+      _snack(service.lastProfileError ?? 'Update failed');
     }
   }
 
